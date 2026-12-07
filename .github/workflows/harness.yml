@@ -6,6 +6,9 @@
 # CATEGORIES, not exact reasons: PASS/NO-LIFT are exact where they must be, the
 # flagged runs need only be SUSPECT. CI also checks the two v1.5.1 self-proofs —
 # the deterministic-replay demo and the pin-canonicalisation probe.
+# v1.6: a single run got these categories wrong on ~3-4% of pushes (measured over
+# 200 runs), so each verdict is now re-checked over several isolated runs and CI
+# also asserts every verdict's margin and the noise demo.
 name: harness
 on: [push, pull_request]
 
@@ -19,7 +22,7 @@ jobs:
         with:
           python-version: "3.11"
       - name: Run the harness
-        run: python generated_leak_harness_v151_selfcontained.py | tee report.txt
+        run: python generated_leak_harness_v16_selfcontained.py | tee report.txt
       - name: Assert integrity pins, isolated verdicts, and v1.5.1 self-proofs
         run: |
           python - <<'EOF'
@@ -55,5 +58,12 @@ jobs:
           assert "v1.5 prefix rule  : injected payload hidden from hash? True" in txt, "pin probe: old rule should bypass"
           assert "v1.5.1 strict rule: injected payload hidden from hash? False" in txt, "pin probe: new rule should catch"
 
-          print("all pins verified; isolated verdicts as designed; replay + pin self-proofs pass")
+          # v1.6 re-checked verdict: every isolated verdict reports its runs and margin.
+          margins = [float(x) for x in re.findall(r"smallest deciding margin ([0-9.]+|inf) SE", txt)]
+          assert len(margins) >= 8, f"expected >=8 re-checked verdicts, saw {len(margins)}"
+          assert min(margins) >= 3.0, f"a verdict sits within 3 SE of a cutoff: {min(margins)}"
+          worst = re.search(r"re-checked verdict worst implied error rate: ([0-9.e+-]+)", txt)
+          assert worst and float(worst.group(1)) < 1e-3, "noise demo: re-checked verdict too close to the line"
+
+          print("all pins verified; isolated verdicts as designed; replay, pin and noise self-proofs pass")
           EOF
