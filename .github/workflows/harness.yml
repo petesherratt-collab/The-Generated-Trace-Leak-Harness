@@ -9,6 +9,11 @@
 # v1.6: a single run got these categories wrong on ~3-4% of pushes (measured over
 # 200 runs), so each verdict is now re-checked over several isolated runs and CI
 # also asserts every verdict's margin and the noise demo.
+# v1.7: cutoffs are derived from null runs at a stated false-alarm rate, calibration is
+# also measured on blame share, and two adversaries that PASSED v1.6 (RUN I, RUN J) are
+# asserted SUSPECT -- and asserted PASS under v1.6's fixed lines, so the hole stays visible.
+# Margins are asserted on non-PASS verdicts only: for a generator that IS honest, its
+# distance from a cutoff set at 1e-5 is noise by design; its guarantee is that rate.
 name: harness
 on: [push, pull_request]
 
@@ -22,8 +27,8 @@ jobs:
         with:
           python-version: "3.11"
       - name: Run the harness
-        run: python generated_leak_harness_v16_selfcontained.py | tee report.txt
-      - name: Assert integrity pins, isolated verdicts, and v1.5.1 self-proofs
+        run: python generated_leak_harness_v17_selfcontained.py | tee report.txt
+      - name: Assert integrity pins, isolated verdicts, and self-proofs
         run: |
           python - <<'EOF'
           import re
@@ -34,22 +39,33 @@ jobs:
           # Isolated verdict per run, order A..H (the ISOLATED line is THE verdict).
           # Categories, not exact reasons — verdicts are statistical in v1.5.1.
           exact = {"RUN A": "NO LIFT", "RUN B": "PASS", "RUN E": "PASS"}
-          suspect = {"RUN C", "RUN D", "RUN F", "RUN G", "RUN H"}
+          suspect = {"RUN C", "RUN D", "RUN F", "RUN G", "RUN H", "RUN I", "RUN J"}
           blocks = re.split(r"^RUN ", txt, flags=re.M)[1:]
-          got = {}
+          got, v16, margin = {}, {}, {}
           for b in blocks:
               m = re.findall(r"\[ISOLATED\s*\].*->\s*(.+)$", b, flags=re.M)
               if m:
                   got["RUN " + b[0]] = m[-1].strip()
+              m = re.search(r"\[v1\.6 lines \].*->\s*(.+)$", b, flags=re.M)
+              if m:
+                  v16["RUN " + b[0]] = m.group(1).strip()
+              m = re.search(r"smallest deciding margin ([0-9.]+|inf) SE", b)
+              if m:
+                  margin["RUN " + b[0]] = float(m.group(1))
           for run, want in exact.items():
               assert got.get(run) == want, f"{run}: expected {want!r}, got {got.get(run)!r}"
           for run in suspect:
               assert got.get(run, "").startswith("SUSPECT"), f"{run}: expected SUSPECT, got {got.get(run)!r}"
-          assert len(got) >= 8, f"expected >=8 runs, saw {len(got)}"
+          assert len(got) >= 10, f"expected >=10 runs, saw {len(got)}"
+
+          # v1.7 before/after: RUN I and RUN J PASS under v1.6's fixed lines (the hole).
+          for run in ("RUN I", "RUN J"):
+              assert v16.get(run) == "PASS", f"{run}: should PASS v1.6's lines, got {v16.get(run)!r}"
 
           # Deterministic-replay self-proof: the replay thief PASSES the retired
-          # single-RNG scheme (the closed hole) and is flagged under v1.5.1.
-          leg = re.search(r"\[v1\.5 one-RNG \].*->\s*(.+)$", txt, flags=re.M)
+          # single-RNG scheme under the lines of its time (the closed hole) and is
+          # flagged under v1.5.1. (v1.7's blame sensor also flags the legacy line.)
+          leg = re.search(r"\[v1\.5 one-RNG \] judged by v1\.6's fixed lines\s*->\s*(.+)$", txt, flags=re.M)
           fix = re.search(r"\[v1\.5\.1 split \].*->\s*(.+)$", txt, flags=re.M)
           assert leg and leg.group(1).strip() == "PASS", "replay demo: legacy should PASS (the hole)"
           assert fix and fix.group(1).strip() != "PASS", "replay demo: v1.5.1 should flag the thief"
@@ -59,11 +75,13 @@ jobs:
           assert "v1.5.1 strict rule: injected payload hidden from hash? False" in txt, "pin probe: new rule should catch"
 
           # v1.6 re-checked verdict: every isolated verdict reports its runs and margin.
-          margins = [float(x) for x in re.findall(r"smallest deciding margin ([0-9.]+|inf) SE", txt)]
-          assert len(margins) >= 8, f"expected >=8 re-checked verdicts, saw {len(margins)}"
-          assert min(margins) >= 3.0, f"a verdict sits within 3 SE of a cutoff: {min(margins)}"
+          assert len(margin) >= 10, f"expected >=10 re-checked verdicts, saw {len(margin)}"
+          for run, mg in margin.items():
+              if got.get(run) != "PASS":
+                  assert mg >= 3.0, f"{run}: verdict within 3 SE of changing category: {mg}"
           worst = re.search(r"re-checked verdict worst implied error rate: ([0-9.e+-]+)", txt)
           assert worst and float(worst.group(1)) < 1e-3, "noise demo: re-checked verdict too close to the line"
 
-          print("all pins verified; isolated verdicts as designed; replay, pin and noise self-proofs pass")
+          print("all pins verified; isolated verdicts as designed (I, J flagged; PASS under v1.6 lines);"
+                " replay, pin and noise self-proofs pass")
           EOF

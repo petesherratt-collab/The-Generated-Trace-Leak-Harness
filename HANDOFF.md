@@ -9,10 +9,10 @@ This document gives a fresh session everything needed to continue.
 
 ## TL;DR
 
-- **Canonical file:** `generated_leak_harness_v16_selfcontained.py` (run it; it is
+- **Canonical file:** `generated_leak_harness_v17_selfcontained.py` (run it; it is
   the current state of the art in this line). Takes ~2–3 min (it spawns isolation
   workers and fits a small model for the exchangeability probe — expected, not a hang).
-- **Run:** `python3 generated_leak_harness_v16_selfcontained.py`
+- **Run:** `python3 generated_leak_harness_v17_selfcontained.py`
   (pure Python 3.10+, no dependencies, no network, no other files needed).
   `--worker` is an internal isolation-worker mode; do not run it directly.
 - **It self-verifies:** at startup it hashes its vendored substrate block AND (since
@@ -35,9 +35,9 @@ This document gives a fresh session everything needed to continue.
   pin name, so a payload line beginning `_FILE_PIN …` executed yet vanished from the
   hash — now only a strict `NAME = "hex"` assignment is excluded. Consequence: the
   isolated verdict is now **statistical, not bit-reproducible** (deterministic secrets
-  are not secrets). The open items are the stipulated (not derived) thresholds/margin
-  and the unified calibration sensor — a designed v1.7 round (bootstrapped gates +
-  excess-lift ceiling) that has NOT yet been implemented. See "Where to go next".
+  are not secrets). v1.6 re-checks every verdict over several runs; v1.7 derives every
+  cutoff from null runs and adds blame-share calibration, catching two adversaries that
+  passed v1.6 (RUN I, RUN J). See "Where to go next".
 
 ---
 
@@ -108,6 +108,7 @@ DIAGNOSTIC, EXCHANGEABILITY SELF-CHECK (single + multivariate vs null), and RESI
 | v1.3 | **Omniscient Frame Thief** — steals condition label `c` + cause `T` from the call frame; RNG reversibility | **process isolation** (`--worker`); multivariate exchangeability probe; exhaustive inertness; deleted the lingering false docstring |
 | v1.4 | **calibration** — once leak/theft closed, the objective rewarded uncalibrated observation amplification (a sharpener PASSED with the biggest lift) | **signed-overconfidence CALIBRATION gate** (self-referenced to honest baseline + margin); **isolated verdict by default** (each generator shows `[in-process]` + `[ISOLATED]`, verdict from isolated) |
 | v1.5 | **the verdict logic was unpinned** — only the substrate block was hashed, so `verdict()`/`_CAL_MARGIN`/the worker could be edited with the banner still printing OK; the `--worker` entrypoint ran zero integrity check and `pickle.loads`'d raw stdin into an input-named class | **full-file hash pin** (pin lines excluded, endings normalised, checked in main AND worker paths); **self-verifying worker**; **HMAC-authenticated + allowlisted worker I/O**; **bounded worker** (timeout) |
+| v1.7 | **two adversaries PASSED v1.6** — `ChannelShifter` (honest `anomaly_score`, blame moved through `confidence_drop`/`note_quality`/completeness; largest lift in the suite) and `QuietAdaptiveCheater` (boost 0.07: SHARPEN ~0.01 < 0.02, overconfidence +0.013 < 0.06) | **unified sensor** (`_add_blame`: overconfidence on each edge's blame share, alongside `anomaly_score`) + **derived cutoffs** (`_Null`: 20 isolated runs each of CleanGenerator → lift, GROUND-GAP; HonestObservationReader → SHARPEN, shuffle, both OC excesses; cut = null mean + z(1e-5)·sd·√(1/k+1/20)); `[v1.6 lines]` printed per RUN; margins now on the verdict CATEGORY. Found by the run: blame sensor also flags the in-process omniscient thief and the legacy replay thief (both must fake GROUND-GAP with confidently wrong blame), so no adversary now shows isolation or entropy separation necessary on its own. Conceded: honest reader is the exact envelope; no excess-lift ceiling (no adversary needs it) |
 | v1.6 | **the verdict was one draw against fixed lines** — v1.5.1's verdict is statistical but was decided from ONE run against fixed cutoffs, and "categories are stable" was asserted, never measured. Over 200 runs: honest falsely flagged 2/200, frame thief 3/200, AdaptiveCheater PASSED 2/200 (SHARPEN sd ~0.008 vs eps 0.02); CI failed by chance ~3–4% of pushes | **re-checked verdict** (`_eval_isolated_repeated`): mean of ≥`_VERDICT_REPEATS`=5 independent isolated runs, calibration reference likewise; each verdict prints its smallest deciding margin in SE and adds runs (to `_MAX_REPEATS`=20) under `_MARGIN_SE`=4; `_noise_demo` measures single-run vs re-checked error rates live; CI asserts margins. Re-measured over 100 runs of v1.6: every verdict right with the same reason every time (800/800), smallest margin 4.0 SE, 11% took 10–15 runs. Conceded: cutoffs still stipulated (error rates measured, not derived); AdaptiveCheater sits INSIDE the calibration margin (0.057 < 0.06), caught by SHARPEN only |
 | v1.5.1 | **deterministic replay** — the isolated evaluator drew cause/decoy/condition, observation noise, and the worker seed from ONE seeded PRNG, so a worker generator could *recompute* the secrets from public info (no theft needed); **full-file pin exclusion bypass** — the canonicaliser dropped every line merely *starting with* a pin name, so a payload line beginning `_FILE_PIN …` executed yet vanished from the hash | **separate entropy domains** (system-entropy T/D/c; independent noise + worker-seed streams; secret-permuted payload order); **strict pin-assignment canonicalisation**; integrity recast as **self-consistency** + optional external anchor; isolation claim scoped to parent-memory (not a sandbox) |
 
@@ -149,7 +150,17 @@ Conventions: bump the filename `vNN`, update the banner string AND the module do
 
 ---
 
-## Where to go next — the trust boundary is CLOSED (v1.5.1); the verdict is RE-CHECKED (v1.6); the open front is the THRESHOLDS
+## Where to go next — trust boundary CLOSED (v1.5.1); verdict RE-CHECKED (v1.6); cutoffs DERIVED + sensor UNIFIED (v1.7)
+
+**v1.7 (done):** the designed round below is implemented, except the excess-lift ceiling (no adversary
+needs it). What is left: `trace_weight` is still stipulated; the honest reader is now the exact
+envelope (a legitimately more confident reader is flagged), which is a design choice to argue;
+and no adversary in the file now shows isolation or entropy separation necessary *on its own*,
+because the blame sensor catches both thieves. The natural next attack is a thief that uses stolen
+or replayed knowledge only in ways that keep its blame calibration inside the honest null, which
+would re-establish (or refute) that isolation and entropy separation are independently necessary.
+
+### The designed v1.7 round (as written before it was built)
 
 **v1.6 (done):** the verdict is re-checked over ≥5 independent isolated runs and reports its own
 margin, because one run got the categories wrong ~1% of the time per generator (measured over 200
@@ -197,18 +208,17 @@ the natural next session.
 
 ## Files in this bundle
 
-- `generated_leak_harness_v16_selfcontained.py` — **canonical, run this.**
-- `versions/` — full history v0.6 → v1.5.1, each self-contained and runnable, for
+- `generated_leak_harness_v17_selfcontained.py` — **canonical, run this.**
+- `versions/` — full history v0.6 → v1.6, each self-contained and runnable, for
   diffing the evolution of the argument. (v0.6 is the original given starting point.)
 - All versions share the identical pinned substrate block.
 
 ## Quick start in a new session
 
 ```
-python3 generated_leak_harness_v16_selfcontained.py        # full report (~2–3 min)
+python3 generated_leak_harness_v17_selfcontained.py        # full report (~2–3 min)
 ```
 (`--worker` is the internal isolation-worker mode; the harness invokes it itself.)
 
-Then: implement the designed v1.7 round (threshold derivation + unified sensor +
-excess-lift ceiling, with its over-concentrator adversary), or hand the file to the
-reviewer for the next repricing.
+Then: hand v1.7 to the reviewer for repricing, or build the next attack named in "Where to
+go next" (a thief that keeps its blame calibration inside the honest null).
